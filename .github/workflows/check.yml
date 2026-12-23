@@ -19,6 +19,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+        env:
+          # Ubuntu only lets Chrome, not the runner's Chromium, use its sandbox.
+          CHROME: google-chrome
       - run: npm run build
       - name: dist is up to date
         run: git diff --exit-code dist

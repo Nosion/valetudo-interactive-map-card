@@ -42,7 +42,7 @@ Adds a **Later** button. Home Assistant does the waiting, using a script, an aut
 later:
   script: script.clean_later             # gets at (Unix time), rooms (list of ids), passes and mode
   enabled: input_boolean.clean_later     # on while a start is waiting; Cancel turns it off
-  time: input_datetime.clean_later       # with date and time
+  time: input_datetime.clean_later       # with date and time; the card uses your device's time zone
   rooms: input_text.clean_later_rooms    # optional, waiting room ids, e.g. 2,4
   what: input_select.clean_later_mode    # optional, its state is shown as the job
 ```

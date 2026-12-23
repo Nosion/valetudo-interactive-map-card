@@ -80,6 +80,9 @@ export function buildMap(raw: RawMap): MapModel {
   for (const layer of raw.layers) {
     const id = layer.metaData?.segmentId;
     if (layer.type !== "segment" || id === undefined || rooms.length > 255 - FIRST_ROOM) continue;
+    let size = 0;
+    forEachRun(layer, (_x, _y, length) => { size += length; });
+    if (!size) continue;
     paint(layer, FIRST_ROOM + rooms.length);
     rooms.push({ id: String(id), name: layer.metaData.name || `Room ${id}`, active: !!layer.metaData.active, x: 0, y: 0 });
   }
@@ -174,7 +177,21 @@ export function stillThere(old: MapModel, room: Room, map: MapModel): boolean {
 /** False when the robot switched to another stored map, say another floor. */
 export function sameHome(old: MapModel, map: MapModel): boolean {
   if (old.pixelSize !== map.pixelSize) return false;
+  if (!old.rooms.length) return sameFloor(old, map);
   return old.rooms.filter((room) => stillThere(old, room, map)).length * 2 >= old.rooms.length;
+}
+
+/** Without rooms to go by: nearly all of the old floor is still floor. */
+function sameFloor(old: MapModel, map: MapModel): boolean {
+  const isFloor = (c: number) => c === FLOOR || c >= FIRST_ROOM;
+  let floor = 0, kept = 0;
+  for (let i = 0; i < old.cells.length; i++) {
+    if (!isFloor(old.cells[i])) continue;
+    floor++;
+    const x = (i % old.width) + old.left - map.left, y = Math.floor(i / old.width) + old.top - map.top;
+    if (x >= 0 && y >= 0 && x < map.width && y < map.height && isFloor(map.cells[y * map.width + x])) kept++;
+  }
+  return kept >= floor * 0.8;
 }
 
 /** Robot coordinates (cm) to grid cells. */

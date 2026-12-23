@@ -47,6 +47,10 @@ const FETCH_TIMEOUT = 10000;
 const CANCELLED = new Error("cancelled");
 /** How long to wait for the robot to react to a clean or go-to before allowing another. */
 const REACT = 10000;
+/** How long a script may take to save a delayed start. */
+const SAVE = 4000;
+/** Home Assistant sometimes rejects with a bare number, for example when the connection is lost. */
+const reason = (error: unknown): string => (error as Error | undefined)?.message || "no connection to Home Assistant";
 /** A second tap sooner than this is a double-tap, not a confirmation. */
 const CONFIRM_AFTER = 500;
 
@@ -143,6 +147,9 @@ class ValetudoInteractiveMapCard extends HTMLElement {
   private armed = 0;
   private armedAt = 0;
   private waiting = 0;
+  private saving = 0;
+  private shown = "";
+  private stoppedAt = -Infinity;
   private ignored = false;
   private fingers = new Map<number, [number, number]>();
   private dragged = false;
@@ -268,15 +275,22 @@ class ValetudoInteractiveMapCard extends HTMLElement {
     const mode = config.mode && this._hass?.states[config.mode]?.state;
     // Nothing picked means everything, spelled out so that it can't come to mean something else by then.
     const rooms = this.selected.size ? [...this.selected] : map.rooms.map((room) => room.id);
-    const done = await this.call("script", "turn_on", { entity_id: later.script, variables: { at, rooms, passes: this.passes, ...(mode && { mode }) } });
+    if (!rooms.length) return;
+    // The passes button is only there while something is picked.
+    const passes = this.selected.size ? this.passes : 1;
+    const done = await this.call("script", "turn_on", { entity_id: later.script, variables: { at, rooms, passes, ...(mode && { mode }) } });
     if (!done || config !== this.config) return;
+    // Home Assistant doesn't report a script that fails halfway.
+    clearTimeout(this.saving);
+    if (this._hass?.states[later.enabled]?.state !== "on")
+      this.saving = window.setTimeout(() => this.say(`The start wasn't saved. Check ${later.script}.`), SAVE);
     this.laterPanel.hidden = true;
     this.clearPicks();
   }
 
   private updateLater(busy: boolean): void {
     const later = this.later, states = this._hass?.states;
-    this.postpone.hidden = !later || busy || this.tool !== "rooms";
+    this.postpone.hidden = !later || busy || this.tool !== "rooms" || this.map?.rooms.length === 0;
     this.postpone.setAttribute("aria-expanded", String(!this.laterPanel.hidden));
     if (this.postpone.hidden) this.laterPanel.hidden = true;
     const count = this.selected.size;
@@ -284,6 +298,7 @@ class ValetudoInteractiveMapCard extends HTMLElement {
     this.laterTitle.textContent = `Clean ${count ? `${count} room${count === 1 ? "" : "s"}` : "everything"} later:`;
     this.waitingRow.hidden = !later || states?.[later.enabled]?.state !== "on";
     if (!later || this.waitingRow.hidden) return;
+    clearTimeout(this.saving);
     const at = Number(states?.[later.time]?.attributes.timestamp), known = this.map?.rooms ?? [];
     const ids = later.rooms ? (states?.[later.rooms]?.state ?? "").split(",").filter((id) => /^\w+$/.test(id) && !["unknown", "unavailable"].includes(id)) : [];
     const where = !ids.length ? "" : known.length && known.every((room) => ids.includes(room.id)) ? "everything" : ids.map((id) => known.find((room) => room.id === id)?.name ?? `room ${id}`).join(", ");
@@ -295,8 +310,11 @@ class ValetudoInteractiveMapCard extends HTMLElement {
   }
 
   static getStubConfig(hass: Hass): Partial<Config> {
-    const ids = Object.keys(hass.states);
-    return { vacuum: ids.find((id) => id.startsWith("vacuum.")) ?? "", map: ids.find((id) => /^camera\..*map_data$/.test(id)) ?? "" };
+    const ids = Object.keys(hass.states), vacuums = ids.filter((id) => id.startsWith("vacuum.")), maps = ids.filter((id) => /^camera\..*map_data$/.test(id));
+    // With several robots, only suggest a map and a vacuum that belong together.
+    const owner = (map: string) => vacuums.find((id) => map === `camera.${id.slice(7)}_map_data`);
+    const map = maps.find(owner) ?? maps[0] ?? "";
+    return { vacuum: owner(map) ?? (vacuums.length === 1 ? vacuums[0] : ""), map };
   }
 
   static getConfigForm() {
@@ -306,7 +324,7 @@ class ValetudoInteractiveMapCard extends HTMLElement {
         { name: "map", required: true, selector: { entity: { domain: "camera" } } },
         { name: "topic", selector: { text: {} } },
         { name: "mode", selector: { entity: { domain: "select" } } },
-        { name: "max_passes", selector: { number: { min: 1, max: 4, mode: "box" } } },
+        { name: "max_passes", selector: { number: { min: 1, max: 10, mode: "box" } } },
         { name: "poll_seconds", selector: { number: { min: 1, max: 60, mode: "box", unit_of_measurement: "s" } } },
         { name: "hide_zones", selector: { boolean: {} } },
         { name: "hide_goto", selector: { boolean: {} } },
@@ -388,6 +406,7 @@ class ValetudoInteractiveMapCard extends HTMLElement {
     this.request?.abort(CANCELLED);
     this.unlisten();
     this.fingers.clear();
+    clearTimeout(this.saving);
     this.disarm();
   }
   getCardSize(): number { return 8; }
@@ -408,11 +427,13 @@ class ValetudoInteractiveMapCard extends HTMLElement {
     try {
       await this.load(this.config.map);
     } catch (error) {
-      if (error !== CANCELLED) this.problem(`Map: ${(error as Error).message}`);
+      if (error !== CANCELLED) this.problem(`Map: ${reason(error)}`);
     } finally {
       this.loading = false;
     }
     if (!this.isConnected) return;
+    // "Starts tomorrow" becomes "today" without anything changing in Home Assistant.
+    this.updateControls();
     const state = this._hass.states[this.config.vacuum]?.state;
     const moving = state === "cleaning" || state === "returning" || Date.now() - this.changedAt < SETTLE;
     if (this.map !== before) this.tries = [];
@@ -779,6 +800,8 @@ class ValetudoInteractiveMapCard extends HTMLElement {
     const vacuum = this._hass?.states[this.config.vacuum];
     const features = vacuum?.attributes.supported_features ?? 0;
     const state = this.state;
+    if (this.shown === "cleaning" && state !== "cleaning") this.stoppedAt = performance.now();
+    this.shown = state;
     const rooms = this.tool === "rooms", going = this.tool === "goto";
     const count = rooms ? this.selected.size : going ? Number(!!this.target) : this.zones.length;
     const busy = state === "cleaning" || state === "paused";
@@ -833,6 +856,8 @@ class ValetudoInteractiveMapCard extends HTMLElement {
   private run(): void {
     const state = this.state;
     if (state === "cleaning") return void this.vacuum("pause");
+    // That tap was meant for "Pause", which was there a moment ago.
+    if (performance.now() - this.stoppedAt < CONFIRM_AFTER) return;
     if (state === "paused") return void this.vacuum("start");
     const map = this.map;
     if (this.tool === "rooms" && !this.selected.size) {
@@ -892,7 +917,7 @@ class ValetudoInteractiveMapCard extends HTMLElement {
       this.say("");
       return true;
     } catch (error) {
-      this.say(`That didn't work: ${(error as Error).message}`);
+      this.say(`That didn't work: ${reason(error)}`);
       return false;
     } finally {
       this.sending = false;

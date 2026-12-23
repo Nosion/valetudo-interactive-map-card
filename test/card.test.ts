@@ -227,6 +227,42 @@ test("no rooms picked means all of them, by name", { skip }, async () => {
   assert.equal(new Date(at * 1000).toTimeString().slice(0, 5), "06:30");
   assert.ok(at * 1000 > Date.now());
 });
+test("passes that are no longer shown are not sent", { skip }, async () => {
+  await setup(LATER);
+  await room(2); await click(".bar button:nth-child(2)"); await room(2);
+  await click(POSTPONE); await click(".later button"); await b.wait(50);
+  assert.equal((await calls())[0][2].variables.passes, 1);
+});
+test("a map without rooms has nothing to plan", { skip }, async () => {
+  await setup(LATER, "floorOnly");
+  assert.equal(await hidden(POSTPONE), true);
+});
+test("a start that wasn't saved is reported", { skip }, async () => {
+  await setup(LATER);
+  await click(POSTPONE); await click(".later button");
+  await b.until(`${$(".message")}.textContent.includes("wasn't saved")`, 6000);
+});
+test("the waiting start keeps up with the clock", { skip }, async () => {
+  await setup(LATER);
+  await waiting(Math.floor(Date.now() / 1000) + 3600, "2");
+  assert.match(await text(".waiting span"), /^Starts/);
+  await b.run(`window.realNow = Date.now; Date.now = () => realNow() + 7200e3; document.dispatchEvent(new Event("visibilitychange"))`);
+  try { await b.until(`${$(".waiting span")}.textContent.startsWith("Missed the start")`); }
+  finally { await b.run("Date.now = realNow"); }
+});
+test("a tap meant for 'Pause' doesn't start a job", { skip }, async () => {
+  await setup(); await state("cleaning"); await room(2); await state("docked");
+  await click(".main"); await b.wait(50);
+  assert.deepEqual(await calls(), []);
+  await b.wait(1000); await click(".main"); await b.wait(50);
+  assert.equal((await calls()).length, 1);
+});
+test("suggests a map and a vacuum that belong together", { skip }, async () => {
+  const suggest = (...ids: string[]) => b.run(`customElements.get("valetudo-interactive-map-card").getStubConfig({ states: Object.fromEntries(${JSON.stringify(ids)}.map((id) => [id, {}])) })`);
+  assert.deepEqual(await suggest("vacuum.a", "vacuum.b", "camera.b_map_data"), { vacuum: "vacuum.b", map: "camera.b_map_data" });
+  assert.deepEqual(await suggest("vacuum.a", "vacuum.b", "camera.c_map_data"), { vacuum: "", map: "camera.c_map_data" });
+  assert.deepEqual(await suggest("vacuum.a", "camera.c_map_data"), { vacuum: "vacuum.a", map: "camera.c_map_data" });
+});
 test("a waiting start is shown and can be cancelled", { skip }, async () => {
   await setup(LATER);
   await waiting(Math.floor(Date.now() / 1000) + 3600, "2,4");

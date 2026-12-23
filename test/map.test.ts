@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildMap, FIRST_ROOM, roomAt, toGrid } from "../src/map.ts";
+import { buildMap, FIRST_ROOM, roomAt, sameHome, toGrid } from "../src/map.ts";
 import { cleanZones, goTo, normalize } from "../src/commands.ts";
 import { clamp, HOME_VIEW, toMap, zoom } from "../src/view.ts";
 import { plan, travel } from "../src/motion.ts";
@@ -36,6 +36,19 @@ test("supports uncompressed pixels and rejects an empty map", () => {
   const small = buildMap({ pixelSize: 5, entities: [], layers: [{ type: "segment", metaData: { segmentId: 7 }, pixels: [1, 1, 2, 1] }] });
   assert.deepEqual([small.rooms[0].id, small.rooms[0].name, small.width], ["7", "Room 7", 8]);
   assert.throws(() => buildMap({ pixelSize: 5, layers: [], entities: [] }), /no map yet/);
+});
+test("recognises another floor on maps without rooms", () => {
+  const flat = (...pixels: number[]) => buildMap({ ...floorplan, layers: [{ type: "floor", metaData: {}, compressedPixels: pixels }] });
+  const rows = (x: number, width: number, height: number) => Array.from({ length: height }, (_, y) => [x, 100 + y, width]).flat();
+  const old = flat(...rows(100, 50, 50));
+  assert.equal(sameHome(old, flat(...rows(98, 60, 70))), true, "a map that grew");
+  assert.equal(sameHome(old, flat(...rows(130, 50, 50))), false, "another floor");
+  assert.equal(sameHome(old, buildMap(floorplan)), true, "the same place, now with rooms");
+});
+test("a room without any floor is left out", () => {
+  const empty = { type: "segment", metaData: { segmentId: "9", name: "Ghost", active: false }, compressedPixels: [] };
+  const rooms = buildMap({ ...floorplan, layers: [empty, ...floorplan.layers] }).rooms;
+  assert.deepEqual(rooms, map.rooms);
 });
 test("zones and go-to use robot coordinates", () => {
   const zone = normalize([10, 20, 5, 8], map);

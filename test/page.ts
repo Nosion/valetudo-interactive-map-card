@@ -16,12 +16,12 @@ const pictures = {
   broken: picture({ ...floorplan, layers: [{ type: "floor", metaData: {}, compressedPixels: [0, 0, 1, 4e6, 4e6, 1] }] }),
 };
 
-/** A page with the card, the invented flat and a fake Home Assistant. */
-export const page = (card: string) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+/** A page with the card, an invented flat and a fake Home Assistant. */
+export const page = (card: string, map = floorplan) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <style>body{margin:12px;background:#111;--primary-text-color:#eee;--secondary-text-color:#aaa;--secondary-background-color:#333}ha-card{display:block;background:#1c1c1c;border-radius:12px}</style>
 <script type="module">${card}</script>
 <script type="module">
-window.pictures = ${JSON.stringify(pictures)};
+window.pictures = ${JSON.stringify({ ...pictures, start: picture(map) })};
 const config = { vacuum: "vacuum.demo", map: "camera.demo_map_data", topic: "valetudo/Demo", mode: "select.demo_mode" };
 window.fake = (state) => ({ user: { is_admin: window.admin }, connection: window.connection, states: {
   "vacuum.demo": { state, attributes: { supported_features: 8220 } },
